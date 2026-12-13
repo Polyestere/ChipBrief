@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>NewsDesktop</AssemblyName>
+    <RootNamespace>NewsDesktop</RootNamespace>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+</Project>
