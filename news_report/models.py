@@ -100,6 +100,7 @@ class Article:
     reviewed_at: str = ''
     reviewed_reason: str = ''
     author_manual: bool = False
+    approved_length: str = ''
 
 
 @dataclass

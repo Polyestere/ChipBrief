@@ -37,7 +37,7 @@ internal sealed class Candidate : INotifyPropertyChanged
 internal sealed record Issue(string Label, string Field, string Suggestion, string Evidence, string Action);
 internal sealed record Slot(int Index, int Slide, string Title, string Category, string Status, string? Body, string? Published,
     string? Source, string? Author, string? Url, string? Summary, string? Implication, string? KeyPoint, bool CanConfirm,
-    Issue[] Issues, string[]? Calculations, string[]? Warnings)
+    Issue[] Issues, string[]? Calculations, string[]? Warnings, bool ShortApproval = false)
 {
     public string Meta => $"{Slide}장   ·   {Category}";
     public string Tint => Issues.Length > 0 ? "#FFF1DC" : Url is null ? "#EAF0F7" : "#E1F6EF";
@@ -539,7 +539,7 @@ public partial class MainWindow : Window
         Alert.Visibility = slot.Issues.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Issues.ItemsSource = slot.Issues;
         Issues.SelectedIndex = slot.Issues.Length > 0 ? 0 : -1;
-        KeepBtn.IsEnabled = slot.CanConfirm;
+        KeepBtn.Content = slot.ShortApproval ? "현재 분량으로 승인" : "기존 내용 유지";
         Calculations.Text = string.Join("\n", (slot.Calculations ?? []).Concat(slot.Warnings ?? []));
         DetailScroll.ScrollToHome();
         dirty = false; filling = false; UpdateCounts();
@@ -554,16 +554,37 @@ public partial class MainWindow : Window
         KeyCount.Text = $"핵심포인트   {KeyPoint.Text.EnumerateRunes().Count()} / 45자";
         SummaryCount.Text = $"기사 요약   {Count(Summary.Text)}자    ·    {300 - lo}~{300 + hi}자";
         ImplicationCount.Text = $"시사점   {Count(Implication.Text)}자    ·    {200 - lo}~{200 + hi}자";
-        SaveBtn.Content = dirty ? "수정 내용 저장" : "수정 후 저장";
+        KeepBtn.IsEnabled = !dirty && slot?.CanConfirm == true;
+        SaveBtn.Content = !dirty ? "수정 후 저장" : Shortfall().Length > 0 ? "현재 분량 승인 후 저장" : "수정 내용 저장";
         SaveBtn.IsEnabled = dirty;
     }
+    string Shortfall()
+    {
+        if (report == null || string.IsNullOrWhiteSpace(Summary.Text) ||
+            string.IsNullOrWhiteSpace(Implication.Text) || string.IsNullOrWhiteSpace(KeyPoint.Text) ||
+            KeyPoint.Text.Trim().EnumerateRunes().Count() > 45 || KeyPoint.Text.Trim().IndexOfAny(['\r', '\n']) >= 0)
+            return "";
+        var settings = report["settings"]!;
+        bool spaces = settings["include_spaces"]!.GetValue<bool>();
+        int lo = settings["tolerance_lower"]!.GetValue<int>(), hi = settings["tolerance_upper"]!.GetValue<int>();
+        var lines = new List<string>();
+        foreach (var (label, text, target) in new[] { ("기사 요약", Summary.Text, 300), ("시사점", Implication.Text, 200) })
+        {
+            int n = text.Trim().Replace("\r\n", "\n").EnumerateRunes().Count(c => spaces || !Rune.IsWhiteSpace(c));
+            if (n > target + hi) return "";
+            if (n < target - lo) lines.Add($"{label} {n}자 · {target - lo - n}자 부족");
+        }
+        return string.Join("\n", lines);
+    }
+    bool ApproveLength() => Ask(Shortfall() + "\n\n현재 분량으로 승인하고 새 버전을 저장할까요?\n원문 수치 등 다른 검토 사유가 있으면 승인이 보류됩니다.");
     void IssueChanged(object s, SelectionChangedEventArgs e)
     {
         if (Issues.SelectedItem is not Issue issue) return;
         Evidence.Text = issue.Evidence;
         Suggestion.Text = issue.Suggestion.Length > 0 ? "추천 수정안   " + issue.Suggestion : "";
         SuggestBtn.IsEnabled = issue.Field.Length > 0;
-        SuggestBtn.Content = issue.Suggestion.Length > 0 ? "수정안 불러오기" : "AI 수정안 요청";
+        SuggestBtn.Content = issue.Suggestion.Length > 0 ? "수정안 불러오기" :
+            issue.Action == "분량 보완" ? "AI 분량 보완" : "AI 수정안 요청";
     }
     async void Suggest(object s, RoutedEventArgs e)
     {
@@ -600,7 +621,7 @@ public partial class MainWindow : Window
     }
     async void Keep(object s, RoutedEventArgs e)
     {
-        if (slot != null && Ask("원문을 확인하셨나요? 편집 중인 내용은 반영하지 않고 기존 문장으로 검토를 완료합니다."))
+        if (!dirty && slot != null && (slot.ShortApproval ? ApproveLength() : Ask("원문을 확인하셨나요? 현재 내용으로 검토를 완료합니다.")))
             await Modify("confirm", new { index = slot.Index });
     }
     async void Retry(object s, RoutedEventArgs e)
@@ -608,11 +629,16 @@ public partial class MainWindow : Window
         if (slot != null && Discard()) await Modify("retry", new { index = slot.Index });
     }
     async void Draft(object s, RoutedEventArgs e) => await SaveChanges(true);
-    async void SaveEdit(object s, RoutedEventArgs e) => await SaveChanges(false);
-    Task SaveChanges(bool draft) => Modify("edit", new
+    async void SaveEdit(object s, RoutedEventArgs e)
+    {
+        bool approveShort = Shortfall().Length > 0;
+        if (!approveShort || ApproveLength()) await SaveChanges(false, approveShort);
+    }
+    Task SaveChanges(bool draft, bool approveShort = false) => Modify("edit", new
     {
         index = slot!.Index,
         draft,
+        approve_short = approveShort,
         author = Author.Text,
         values = new { summary = Summary.Text, implication = Implication.Text, key_point = KeyPoint.Text }
     });

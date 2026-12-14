@@ -1,5 +1,7 @@
 """Regression tests for the WPF search path, file-only diagnostics and bylines."""
 from pathlib import Path
+from dataclasses import asdict
+from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
@@ -9,7 +11,8 @@ from news_report.article_messages import MessageFilter
 from news_report.byline import byline, normalize_byline
 from news_report.diagnostics import check_environment
 from news_report.models import Article, Settings, Job
-from news_report.news import Cancelled
+from news_report.news import Cancelled, NewsCollector
+from news_report.publishers import publisher_name
 from pptx import Presentation
 from news_report.service import ReportService, open_job
 
@@ -21,6 +24,60 @@ def item(source='', author='', body='', title='반도체 장비 개발'):
 
 
 class AttributionTests(unittest.TestCase):
+    def test_publication_by_host_and_section(self):
+        for path, expected in [('job-joy', '한경JOB&JOY'), ('business', '한경비즈니스'),
+                               ('money', '한경머니'), ('other', '한경매거진&북')]:
+            row = item('magazine.hankyung.com', '김가람 기자')
+            row.url = f'https://magazine.hankyung.com/{path}/article/123'
+            self.assertEqual(byline(normalize_byline(row)), (expected, '김가람 기자'))
+        self.assertEqual(publisher_name('https://stock.mk.co.kr/news/view/12', 'stock.mk.co.kr'), '매일경제 마켓')
+        self.assertEqual(publisher_name('https://www.hankyung.com/article/12', 'hankyung.com'), '한국경제')
+        self.assertEqual(publisher_name('https://magazine.hankyung.com.example.org/job-joy/',
+                                        'https://example.org/'), '언론사 미확인')
+        self.assertEqual(publisher_name('https://zdnet.co.kr/a', 'Copyright © site'), '지디넷코리아')
+
+    def test_fallback_to_feed_or_page_metadata(self):
+        url = 'https://news.example.org/article'
+        page = '<html><head><meta property="og:site_name" content="샘플뉴스"></head></html>'
+        ld = ('<html><script type="application/ld+json">{"@graph":[{"@type":"NewsArticle",'
+              '"publisher":{"name":"테스트신문"}}]}</script></html>')
+        self.assertEqual(publisher_name(url, 'news.example.org', raw=page), '샘플뉴스')
+        self.assertEqual(publisher_name(url, '', raw=ld), '테스트신문')
+        self.assertEqual(publisher_name(url, 'news.example.org', feed='경제신문', raw=page), '경제신문')
+        self.assertEqual(publisher_name(url, '확인된 매체', feed='뉴스', raw=page), '확인된 매체')
+
+    def test_new_and_cached_article_keep_publication_without_extra_download(self):
+        row = item('한경매거진&북')
+        row.url = 'https://magazine.hankyung.com/job-joy/article/1'
+        doc = SimpleNamespace(text='검증용 기사 본문입니다. '*32, title=row.title, author='김가람',
+                              sitename='magazine.hankyung.com', date=None, image=None)
+        with TemporaryDirectory() as folder, patch('news_report.news.download', return_value=(b'html', row.url)) as get, \
+                patch('news_report.news.trafilatura.bare_extraction', return_value=doc):
+            collector = NewsCollector(Path(folder), duplicate=lambda left, right: False)
+            cached = dict(asdict(row), source=doc.sitename, author=doc.author)
+            self.assertEqual(collector.fetch(row).source, '한경JOB&JOY')
+            with patch.object(collector.storage, 'get', return_value=cached):
+                found = collector._cached_fetch(row)
+            self.assertEqual((found.source, found.author), ('한경JOB&JOY', '김가람 기자'))
+            get.assert_called_once()
+
+    def test_reopen_domain_source_and_write_corrected_version(self):
+        with TemporaryDirectory() as folder:
+            row = item('magazine.hankyung.com', '김가람 기자')
+            row.url = 'https://magazine.hankyung.com/job-joy/article/123'
+            row.author_manual = True
+            source = Path(folder) / 'old.job.json'
+            settings = Settings(output_dir=folder)
+            Job('2026-12-14', settings, [row] + [None]*7).save(source)
+            before = source.read_bytes()
+            old = open_job(source)
+            self.assertEqual(old.slots[0].source, '한경JOB&JOY')
+            job, path = ReportService().publish(old)
+            self.assertEqual(open_job(path).slots[0].source, '한경JOB&JOY')
+            slide = Presentation(job.report_path).slides[2]
+            self.assertEqual(next(s.text for s in slide.shapes if s.name == 'byline'), '한경JOB&JOY, 김가람 기자')
+            self.assertEqual(source.read_bytes(), before)
+
     def test_byline_sources(self):
         for source, author, body, expected in [
             ('예시일보', '예시일보', '[예시일보 이하늘 기자] 분석 결과다.', '이하늘 기자'),

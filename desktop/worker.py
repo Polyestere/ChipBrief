@@ -18,9 +18,9 @@ from news_report.local_ai import LocalAI
 from news_report.local_embeddings import prepare_runtime
 from news_report.models import (CATEGORIES, LOCAL_MODELS, Settings, execution_date)
 from news_report.news import Cancelled
-from news_report.review import review_issues, suggest_field
+from news_report.review import confirmation_kind, review_issues, suggest_field
 from news_report.service import ReportService, open_job
-from news_report.text_rules import FIELDS, LABELS, length_issues
+from news_report.text_rules import FIELDS, LABELS
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = Path(os.environ.get('LOCALAPPDATA', Path.home() / '.config')) / 'ChipBrief'
@@ -44,14 +44,15 @@ def candidates(articles):
                  takeaway=a.takeaway, url=a.url, preview=a.body[:1600]) for i, a in enumerate(articles)]
 
 
-def slot_view(i, article, settings):
+def slot_view(i, article, settings, pending=False):
     data = dict(index=i, slide=i+3, title='기사 선택 가능', status='빈 슬롯', category='미지정', issues=[])
     if article is None:
         return data
     issues = review_issues(article, settings)
+    kind = '' if pending else confirmation_kind(article, settings)
     status = issues[0].status if issues else ('검토 완료' if article.reviewed_at else '정상')
     data.update(status=status, issues=[asdict(issue) for issue in issues],
-                can_confirm=bool(issues) and article.mode != 'extract' and not length_issues(article, settings),
+                can_confirm=bool(kind), short_approval=kind == 'short',
                 calculations=[f'{LABELS[key]} · {value}' for key, value in calculation_notes(article)],
                 **{key: getattr(article, key) for key in
                    ('title', 'category', 'published', 'source', 'author', 'body', 'url', 'warnings', *FIELDS)})
@@ -79,7 +80,7 @@ class Commands:
     def show(self, result):
         job, path = result
         digest = sha256(path.read_bytes()).hexdigest()
-        view = [slot_view(i, a, job.settings) for i, a in enumerate(job.slots)]
+        view = [slot_view(i, a, job.settings, i in job.pending) for i, a in enumerate(job.slots)]
         self.job = job
         self.job_id = uuid4().hex
         self.options = None
@@ -171,6 +172,7 @@ class Commands:
             return self.show(service.replace_article(job, i, self.options[2][choice]))
         if method == 'edit':
             return self.show(service.update_article(job, i, p['values'], allow_review=p.get('draft') is True,
+                                                    approve_short=p.get('approve_short') is True,
                                                     author=p.get('author')))
         if method == 'confirm':
             return self.show(service.confirm_review(job, i))

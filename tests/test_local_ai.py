@@ -5,7 +5,9 @@ from io import BytesIO
 from unittest.mock import Mock, patch
 from urllib.error import URLError
 
-from news_report.local_ai import LocalAI, open_loopback, source_headline_point
+from news_report.bundled_ai import source_backend
+from news_report.local_ai import LocalAI, LocalConnectionError, open_loopback, source_headline_point
+from news_report.diagnostics import _ollama
 from news_report.models import Article, DEFAULT_LOCAL_MODEL, Job, Settings
 from news_report.news import Cancelled
 from news_report.service import ReportService
@@ -20,6 +22,41 @@ def stream_result(fields):
 
 
 class LocalAITests(unittest.TestCase):
+    def test_local_build_starts_on_refusal_and_checks_model_again(self):
+        tags = BytesIO(json.dumps({'models': [{'name': DEFAULT_LOCAL_MODEL, 'size': 1}]}).encode())
+        client = LocalAI(DEFAULT_LOCAL_MODEL, 21434, None, Mock())
+        with patch('news_report.local_ai.ensure_backend', side_effect=[21434, 21435]) as start, \
+                patch('news_report.local_ai.source_backend', return_value='bundle') as find, \
+                patch('news_report.local_ai.open_loopback',
+                      side_effect=[URLError(ConnectionRefusedError()), tags]) as transport:
+            client.validate()
+            client.validate()
+        self.assertTrue(client.ready)
+        find.assert_called_once_with(DEFAULT_LOCAL_MODEL)
+        self.assertEqual(start.call_args.kwargs, {'folder': 'bundle'})
+        self.assertEqual([c.args[0] for c in transport.call_args_list], [21434, 21435])
+
+    def test_external_server_or_timeout_does_not_start_private_copy(self):
+        with patch('news_report.local_ai.source_backend') as find, \
+                patch('news_report.local_ai.open_loopback') as transport:
+            transport.return_value = BytesIO(json.dumps({'models': [
+                {'name': DEFAULT_LOCAL_MODEL, 'size': 1}]}).encode())
+            LocalAI(DEFAULT_LOCAL_MODEL, 21434, None, Mock()).validate()
+            transport.side_effect = URLError(TimeoutError())
+            with self.assertRaises(LocalConnectionError):
+                LocalAI(DEFAULT_LOCAL_MODEL, 21434, None, Mock()).validate()
+            find.assert_not_called()
+        self.assertIsNone(source_backend('qwen3.5:2b-q4_K_M'))
+
+    def test_diagnostics_explains_dormant_backend_without_starting_it(self):
+        with patch('news_report.local_ai.ensure_backend') as start, \
+                patch('news_report.diagnostics.source_backend', return_value='bundle'), \
+                patch('news_report.local_ai.open_loopback', side_effect=URLError(ConnectionRefusedError())):
+            msg = _ollama(Settings(local_port=21434), None)
+            self.assertIn('연결 확인', msg)
+            self.assertIn('자동으로 시작', msg)
+            start.assert_not_called()
+
     def test_local_generation_validates_model_and_revises_only_out_of_range_fields(self):
         settings = Settings(summary_mode='local', local_port=21434, output_dir='private-folder')
         original = Article('공개 장비 기사', 'https://example.com/news', '장비 제조사',
@@ -36,7 +73,8 @@ class LocalAITests(unittest.TestCase):
         first = local.call_args_list[1].args[2]
         self.assertFalse(first['think'])
         self.assertEqual(first['format']['properties']['key_point']['maxLength'], 45)
-        self.assertEqual(first['format']['properties']['summary']['minLength'], 270)
+        # Forced padding at the JSON grammar level can produce model writing notes.
+        self.assertNotIn('minLength', first['format']['properties']['summary'])
         self.assertIn(original.body, first['messages'][1]['content'])
         self.assertNotIn(settings.output_dir, str(first))
         self.assertEqual(local.call_args.args[2]['format']['required'], ['summary'])

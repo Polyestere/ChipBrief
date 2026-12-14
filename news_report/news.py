@@ -24,6 +24,7 @@ import trafilatura
 from .models import Article, KST
 from .cache import NewsCache
 from .byline import normalize_byline
+from .publishers import publisher_name
 from .content_similarity import different_context, distinct_companies, same_event, semantic_candidate
 from .local_embeddings import load_local_model
 from .sections import SECTIONS, read_section
@@ -314,6 +315,7 @@ class NewsCollector:
             try:
                 item = Article(**data)
                 item.category = article.category
+                item.source = publisher_name(item.url, item.source, feed=article.source)
                 return normalize_byline(item)
             except (TypeError, ValueError):
                 pass
@@ -463,7 +465,7 @@ class NewsCollector:
         if doc.title:
             article.title = re.sub(r'\s+', ' ', doc.title).strip()
         article.author = doc.author or ''
-        article.source = doc.sitename or article.source
+        article.source = publisher_name(article.url, doc.sitename, feed=article.source, raw=raw)
         normalize_byline(article)
         if doc.date:
             try:

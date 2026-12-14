@@ -1,6 +1,6 @@
 """Resolve Korean news bylines from signatures, never from names in prose."""
 import re
-from urllib.parse import urlsplit
+from .publishers import publisher_name
 
 
 _ROLE = r'(?:(?:인턴|객원|수습|선임|전문|특파|편집|산업부)\s*)?(?:기자|특파원|기자단|논설위원)'
@@ -51,12 +51,7 @@ def _signature(body, source):
 
 
 def byline(article):
-    source = article.source.strip()
-    if source.startswith('미래를 보는 창 - '):
-        source = source.split(' - ', 1)[1]
-    if re.search(r'copyright|all rights? reserved|©', source, re.I):
-        host = urlsplit(article.url).hostname or ''
-        source = '지디넷코리아' if host == 'zdnet.co.kr' or host.endswith('.zdnet.co.kr') else host
+    source = publisher_name(article.url, article.source)
     if article.author_manual:
         return source, article.author
     names, role = _signature(article.body, source)

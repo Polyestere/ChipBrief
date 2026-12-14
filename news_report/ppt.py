@@ -88,6 +88,12 @@ def build_report(job: Job, destination: Path) -> list[str]:
         block(slide, .6, 2, 12.1, .82, LIGHT)
         label(slide, 'point', a.key_point, (.86, 2, 11.65, .82), 17, BLUE, True)
         for x, width, key, heading in ((.6, 6.9, 'summary', '요약'), (8.05, 4.65, 'implication', '시사점')):
+            border = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, *map(Inches, (x-.12, 2.98, width+.24, 3.48)))
+            border.name = key + '-border'
+            border.fill.background()
+            border.shadow.inherit = False
+            border.line.color.rgb = RGBColor.from_string('CBDCEC')
+            border.line.width = Pt(1)
             label(slide, key + '-label', heading, (x, 3, width, .48), 15, BLUE, True)
             label(slide, key, getattr(a, key), (x, 3.52, width, 2.86), 13)
         block(slide, .6, 6.65, 12.1, .015, 'D5E2EF')

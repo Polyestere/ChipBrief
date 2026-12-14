@@ -10,11 +10,13 @@ from uuid import uuid4
 from .article_messages import MessageFilter, quality, rank_relevance
 from .byline import normalize_byline
 from .models import Article, CATEGORIES, Job, KST, Settings, execution_date
-from .review import check_edit, review_issues
+from .review import check_edit, review_issues, confirmation_kind
+from .drafts import best_field, clean_saved_draft
+from .figures import review_unmatched_figures
 from .news import DuplicateFilter, NewsCollector, article_url_key, check_cancel, exclude_duplicates
 from .ppt import build_report
 from .summary import Summarizer
-from .text_rules import FIELDS, length_issues, mark_review
+from .text_rules import FIELDS, length_issues, mark_review, length_signature
 
 
 CANDIDATES_PER_CATEGORY = 60
@@ -305,23 +307,33 @@ class ReportService:
         summarizer = Summarizer(work.settings, self.cancel, self.log)
         summarizer.validate()
         article = work.slots[index]
+        previous = job.slots[index]
         # A manual edit stays local. An explicit AI retry starts from public text,
         # instead of uploading any text the user entered into the manual editor.
         if article.mode in ('manual', 'extract') or not article.review_required:
             for key in FIELDS:
                 setattr(article, key, '')
-        article.reviewed_at = article.reviewed_reason = ''
+        article.reviewed_at = article.reviewed_reason = article.approved_length = ''
         article.review_required = True
         try:
             work.slots[index] = summarizer.summarize(article)
+            if previous.mode == 'local' and not previous.review_required:
+                # An explicit retry can start from scratch. Compare before committing it.
+                result = work.slots[index]
+                for key in FIELDS:
+                    chosen = best_field(result, work.settings, key, getattr(result, key), getattr(previous, key))
+                    setattr(result, key, chosen)
+                mark_review(result, work.settings, review_unmatched_figures(result))
         except ValueError as error:
+            if previous.mode == 'local' and not previous.review_required:
+                article = work.slots[index] = deepcopy(previous)
             mark_review(article, work.settings, str(error))
         work.version += 1
         check_cancel(self.cancel)
         return self.publish(work)
 
     def update_article(self, job: Job, index: int, values: dict[str, str], *, allow_review=False,
-                       author=None) -> tuple[Job, Path]:
+                       author=None, approve_short=False) -> tuple[Job, Path]:
         if not 0 <= index < 8 or job.slots[index] is None:
             raise ValueError('수정할 기사를 선택하세요.')
         if set(values) != set(FIELDS) or any(not isinstance(value, str) for value in values.values()):
@@ -332,7 +344,7 @@ class ReportService:
             if not isinstance(author, str) or len(author) > 60 or '\n' in author or '\r' in author:
                 raise ValueError('기자명은 60자 이내 한 줄로 입력하세요.')
             article.author, article.author_manual = author.strip(), True
-            if all(values[k].replace('\r\n', '\n') == getattr(article, k).replace('\r\n', '\n') for k in FIELDS):
+            if not approve_short and all(values[k].replace('\r\n', '\n') == getattr(article, k).replace('\r\n', '\n') for k in FIELDS):
                 # Correcting only the byline must preserve unresolved content checks.
                 work.version += 1
                 check_cancel(self.cancel)
@@ -340,6 +352,10 @@ class ReportService:
         for key in FIELDS:
             setattr(article, key, values[key].strip())
         check_edit(article, work.settings)
+        if approve_short:
+            if job.slots[index].mode == 'extract' or confirmation_kind(article, work.settings) != 'short':
+                raise ValueError('분량 부족 외의 검토 항목을 먼저 해결하세요.')
+            return self.confirm_review(work, index)
         if article.review_required and not allow_review:
             raise ValueError('작성 내용을 확인하세요.\n' + '\n'.join(
                 issue.label for issue in review_issues(article, work.settings)))
@@ -352,11 +368,12 @@ class ReportService:
             raise ValueError('검토할 기사를 선택하세요.')
         work = deepcopy(job)
         article = work.slots[index]
-        if (not article.review_required or article.mode == 'extract'
-                or length_issues(article, work.settings) or index in work.pending):
-            raise ValueError('작성과 분량 조정을 마친 기사만 검토 완료로 표시할 수 있습니다.')
+        kind = confirmation_kind(article, work.settings)
+        if not kind or index in work.pending:
+            raise ValueError('미작성, 초과 분량, 원문 수치 등 다른 검토 사유를 먼저 확인하세요.')
         article.reviewed_at = datetime.now(KST).isoformat(timespec='seconds')
-        article.reviewed_reason = article.review_reason
+        article.reviewed_reason = ('분량 부족 승인 · ' if kind == 'short' else '') + article.review_reason
+        article.approved_length = length_signature(article, work.settings) if kind == 'short' else ''
         article.review_required = False
         article.review_reason = ''
         work.version += 1
@@ -381,6 +398,7 @@ class ReportService:
         for article in working.slots:
             if article:
                 normalize_byline(article)
+                clean_saved_draft(article, working.settings)
             if article and not article.review_required and (length_issues(article, working.settings) or article.mode == 'extract'):
                 mark_review(article, working.settings)
         working.version = version
@@ -407,6 +425,7 @@ def open_job(path: Path) -> Job:
     for article in job.slots:
         if article:
             normalize_byline(article)
+            clean_saved_draft(article, job.settings)
         if article and not article.review_required and (length_issues(article, job.settings) or article.mode == 'extract'):
             mark_review(article, job.settings)
     if job.report_path and not Path(job.report_path).is_absolute():

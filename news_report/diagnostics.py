@@ -6,7 +6,8 @@ import os
 import shutil
 import subprocess
 
-from .local_ai import LocalAI
+from .bundled_ai import source_backend
+from .local_ai import LocalAI, LocalConnectionError
 from .local_embeddings import model_folder
 from .news import Cancelled, check_cancel
 
@@ -61,6 +62,9 @@ def _ollama(settings, cancel):
     except Cancelled:
         raise
     except RuntimeError as error:
+        if isinstance(error, LocalConnectionError) and source_backend(settings.local_model):
+            return (f'Ollama · 포트 {settings.local_port} 응답 없음 · 내장 모델 파일 확인. '
+                    '‘연결 확인’을 누르면 연결을 다시 시도하고 서버가 꺼져 있으면 자동으로 시작합니다.')
         return f'{error} 로컬 AI의 ‘연결 확인’으로 다시 점검하세요.'
 
 

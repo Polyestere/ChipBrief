@@ -1,10 +1,12 @@
 """Human-readable review issues and single-field edits for the results screen."""
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import json
 import re
 
 from .figures import figure_checks, review_unmatched_figures
-from .text_rules import FIELDS, LABELS, bounds, char_count, field_valid, shorten_sentences, mark_review
+from .drafts import best_field, can_extend, clean_model_text, extend_field, extension_instruction, unused_evidence
+from .text_rules import (FIELDS, LABELS, bounds, char_count, field_valid, shorten_sentences,
+                         mark_review, only_short, length_issues)
 
 
 @dataclass(frozen=True)
@@ -82,8 +84,19 @@ def review_issues(article, settings):
 
 def check_edit(article, settings):
     article.mode = 'manual'
-    article.reviewed_at = article.reviewed_reason = ''
+    article.reviewed_at = article.reviewed_reason = article.approved_length = ''
     return mark_review(article, settings, review_unmatched_figures(article))
+
+
+def confirmation_kind(article, settings):
+    if not article.review_required or article.mode == 'extract':
+        return ''
+    if not length_issues(article, settings):
+        return 'review'
+    if (only_short(article, settings) and not review_unmatched_figures(article)
+            and all(i.action == '분량 보완' for i in review_issues(article, settings))):
+        return 'short'
+    return ''
 
 
 def review_summary(issues):
@@ -99,32 +112,23 @@ def suggest_field(client, article, settings, issue):
     include_spaces = field == 'key_point' or settings.include_spaces
     rule = '공백 포함' if include_spaces else '공백 제외'
     current = getattr(article, field).strip()
-    size = char_count(current, include_spaces)
     client.validate()
-    if issue.action == '분량 보완' and low // 2 <= size < low and current.endswith(('.', '!', '?')):
-        # Complete a short but coherent draft with new sentences, without relying
-        # on the model to count all characters or reproduce the existing text.
-        brief = (f'{LABELS[field]} 초안 뒤에 덧붙일 문장 후보 세 개를 작성한다. '
-                 f'각각 {max(25, low-size)}~{high-size-1}자 이내의 완결된 독립 문장으로 쓴다. '
-                 '초안과 중복되지 않는 중요한 내용만 담고 문장별로 서로 다른 정보를 다룬다. '
-                 '원문에 없는 사실이나 수치를 추측하지 않는다. '
-                 + ('원문에 근거한 산업적 의미를 쓴다.' if field == 'implication' else '기사에 명시된 사실만 사용한다.')
-                 + json.dumps({'제목': article.title, '기사': article.body[:7000], '초안': current}, ensure_ascii=False))
+    if issue.action == '분량 보완' and can_extend(field, current, settings):
+        evidence = unused_evidence(article, current, limit=3) if field == 'summary' else ''
+        source = ({'추가 근거': evidence} if evidence else
+                  {'제목': article.title, '기사': article.body[:7000], '초안': current})
+        brief = (f'{LABELS[field]} 보완 후보 세 개를 각각 작성한다. {rule}. '
+                 '서로 다른 내용으로, 원문에 없는 사실이나 수치를 만들지 않는다. '
+                 + extension_instruction(field, current, settings)
+                 + json.dumps(source, ensure_ascii=False))
         names = ('first', 'second', 'third')
         schema = {'type': 'object', 'properties': {k: {'type': 'string'} for k in names},
                   'required': list(names), 'additionalProperties': False}
         response = client.generate(brief, schema, 800, temperature=.15)
-        for key in names:
-            sentence = response.get(key)
-            if not isinstance(sentence, str):
-                continue
-            sentence = ' '.join(sentence.split())
-            if not sentence.endswith(('.', '!', '?')) or sentence in current:
-                continue
-            proposed = current + ' ' + sentence
-            if field_valid(field, proposed, settings) and not any(
-                    c.field == field for c in figure_checks(replace(article, **{field: proposed}))):
-                return proposed
+        proposed = extend_field(article, settings, field, current, [response.get(k) for k in names])
+        if proposed == current:
+            raise ValueError('중복이나 수치 오류 없이 추가할 문장이 없어 기존 내용을 유지했습니다.')
+        return proposed
     prompt = (f'다음 공개 기사를 근거로 {LABELS[field]}만 자연스러운 한국어로 다시 작성한다. '
               f'{rule} {low}~{high}자, 목표 {(low+high)//2}자. '
               f'수정할 문제는 {issue.label}. 원문에 없는 연도·날짜·수치·거래 당사자는 추측하지 않는다. '
@@ -132,10 +136,14 @@ def suggest_field(client, article, settings, issue):
               + ('핵심포인트는 한 줄로 작성한다. ' if field == 'key_point' else '문장을 반복하지 않는다. ')
               + json.dumps({'제목': article.title, '원문': article.body[:7000],
                             '기존 문장': getattr(article, field)[:1500]}, ensure_ascii=False))
-    schema = {'type': 'object', 'properties': {field: {'type': 'string', 'minLength': low}},
+    schema = {'type': 'object', 'properties': {field: {'type': 'string'}},
               'required': [field], 'additionalProperties': False}
     answer = client.generate(prompt, schema, 1600, temperature=.1).get(field)
     if not isinstance(answer, str) or not answer.strip():
         raise ValueError('수정안을 받지 못했습니다.')
-    answer = ' '.join(answer.split())
-    return shorten_sentences(answer, low, high, include_spaces)
+    answer = shorten_sentences(clean_model_text(answer), low, high, include_spaces)
+    if not answer:
+        raise ValueError('수정안에 사용할 본문이 없습니다.')
+    if issue.status == '분량 조정':
+        answer = best_field(article, settings, field, current, answer)
+    return answer

@@ -13,9 +13,9 @@ from notices import package_notices
 from fetch_local_model import fetch_model
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD = ROOT / '.build' / 'release21'
+BUILD = ROOT / '.build' / 'release22'
 APP = BUILD / 'app' / 'NewsWorker'
-VERSION = '2.1.0'
+VERSION = '2.2.0'
 NET_RUNTIME = '8.0.31'
 MANIFEST = 'library/qwen3.5/4b-q4_K_M'
 PRIMARY_HASH = '0bfd9b30a103a15f8293afaf1846a5073890afad5248553f3ea978626372c586'

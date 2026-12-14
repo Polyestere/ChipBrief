@@ -74,7 +74,8 @@ class DuplicateTests(unittest.TestCase):
             job = Job('2026-12-06', settings, [current, other] + [None]*6)
             before = deepcopy(job)
             logs = []
-            with patch('news_report.service.NewsCollector.candidates', return_value=[current, unique, other, deepcopy(unique)]):
+            with patch('news_report.service.NewsCollector.candidates', return_value=[current, unique, other, deepcopy(unique)]), \
+                    patch('news_report.article_messages.LocalAI.validate', side_effect=RuntimeError('offline')):
                 result = ReportService(log=logs.append).alternatives(job, 0, '장비 제조사')
             self.assertEqual(result, [unique])
             self.assertEqual(job, before)

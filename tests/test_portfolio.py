@@ -41,11 +41,28 @@ class PortfolioTests(unittest.TestCase):
             self.assertFalse(any(p.startswith(('ppt/media/', 'ppt/notesSlides/')) for p in archive.namelist()))
         ppt = Presentation(report['report'])
         self.assertEqual(len(ppt.slides), 10)
+        self.assertEqual([s.text for s in ppt.slides[1].shapes if s.name == 'index'], ['01', '02', '03'])
+        self.assertFalse(ppt.slides[1]._element.xpath('.//a:buAutoNum'))
         self.assertTrue(all(len(ppt.slides[i].shapes) == 0 for i in range(5, 10)))
         for i, article in enumerate(job.slots[:3], 2):
+            self.assertEqual([s.name for s in ppt.slides[i].shapes if s.name.endswith('-border')],
+                             ['summary-border', 'implication-border'])
             fields = {s.name: s.text for s in ppt.slides[i].shapes if s.has_text_frame}
             self.assertEqual(fields['headline'], article.title)
             self.assertEqual(fields['link'], '시연용 가상 기사')
+
+    def test_manual_short_approval_survives_reopen_and_removes_slide_warning(self):
+        batch = self.request('demo')
+        report = self.request('generate', batch_id=batch['batch_id'], indices=[0])
+        values = dict(summary='검사 공정에 필요한 시간을 줄였다.', key_point='검사 공정 개선',
+                      implication='다른 공정에서도 같은 효과가 나타나는지 추가 확인이 필요하다.')
+        draft = self.request('edit', job_id=report['job_id'], index=0, values=values, draft=True)
+        self.assertTrue(draft['slots'][0]['short_approval'])
+        approved = self.request('confirm', job_id=draft['job_id'], index=0)
+        self.assertNotIn('flag', [s.name for s in Presentation(approved['report']).slides[2].shapes])
+        reopened = self.request('open', path=approved['path'])
+        self.assertEqual(reopened['slots'][0]['status'], '검토 완료')
+        self.assertEqual(reopened['slots'][0]['summary'], values['summary'])
 
     def test_new_search_invalidates_previous_selection(self):
         stale = self.request('demo')

@@ -1,5 +1,5 @@
 #define Title "ChipBrief · 반도체 뉴스 분석"
-#define Bundle "..\.build\release21"
+#define Bundle "..\.build\release22"
 #define AppFiles Bundle + "\app\NewsWorker"
 #define AppHash GetSHA256OfFile(SourcePath + "\" + AppFiles + "\ChipBrief.exe")
 #define GuiHash GetSHA256OfFile(SourcePath + "\" + AppFiles + "\ChipBrief.dll")

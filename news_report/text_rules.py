@@ -1,5 +1,7 @@
 """Length validation and conservative whole-sentence shortening."""
 import re
+import hashlib
+import json
 
 from .models import Article, Settings
 
@@ -28,7 +30,26 @@ def invalid_fields(values: dict[str, str], settings: Settings) -> list[str]:
     return [key for key in FIELDS if not field_valid(key, values.get(key, ''), settings)]
 
 
+def length_signature(article, settings):
+    """Tie a short-text approval to the reviewed version and counting rules."""
+    snapshot = [article.url, article.title, article.body, article.mode,
+                settings.include_spaces, settings.tolerance_lower, settings.tolerance_upper,
+                *(getattr(article, key) for key in FIELDS)]
+    return hashlib.sha256(json.dumps(snapshot, ensure_ascii=False).encode()).hexdigest()
+
+
+def only_short(article, settings):
+    invalid = invalid_fields(vars(article), settings)
+    return bool(invalid) and all(
+        key != 'key_point' and getattr(article, key).strip()
+        and char_count(getattr(article, key), settings.include_spaces) < bounds(key, settings)[0]
+        for key in invalid)
+
+
 def length_issues(article: Article, settings: Settings) -> list[str]:
+    if (article.approved_length and article.reviewed_at and only_short(article, settings)
+            and article.approved_length == length_signature(article, settings)):
+        return []
     values = {key: getattr(article, key) for key in FIELDS}
     result = []
     for key in invalid_fields(values, settings):
@@ -41,6 +62,8 @@ def length_issues(article: Article, settings: Settings) -> list[str]:
 
 
 def mark_review(article: Article, settings: Settings, reason='') -> Article:
+    if article.approved_length and article.approved_length != length_signature(article, settings):
+        article.approved_length = article.reviewed_at = article.reviewed_reason = ''
     if article.mode == 'extract' and not reason:
         reason = '원문 발췌·검토용'
     issues = length_issues(article, settings)

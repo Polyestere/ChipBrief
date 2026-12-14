@@ -1,4 +1,4 @@
-"""Private CPU backend for the Windows installation only."""
+"""App-managed, loopback-only Ollama for Windows installations and local builds."""
 from __future__ import annotations
 import atexit
 from pathlib import Path
@@ -23,10 +23,27 @@ def installed_backend():
     return None
 
 
+def source_backend(model):
+    """Only use the known CPU bundles prepared by this project's build scripts."""
+    if sys.platform != 'win32' or getattr(sys, 'frozen', False) or model != DEFAULT_LOCAL_MODEL:
+        return None
+    root = Path(__file__).resolve().parents[1] / '.build'
+    name, tag = model.split(':', 1)
+    folder = root / 'release22' / 'ai'
+    manifest = folder / 'models/manifests/registry.ollama.ai/library' / name / tag
+    if ((folder / 'ollama.exe').is_file() and manifest.is_file()
+            and (folder / 'models/blobs').is_dir()):
+        return folder
+    return None
+
+
 class Backend:
     def __init__(self, folder, preferred):
-        import win32job
-        import win32process
+        try:
+            import win32job
+            import win32process
+        except ImportError as exc:
+            raise RuntimeError('내장 Ollama 실행에 필요한 pywin32가 없습니다. 프로그램의 Python 환경을 확인하세요.') from exc
 
         exe = folder / 'ollama.exe'
         if not exe.is_file() or not (folder / 'models' / 'blobs').is_dir():
@@ -84,9 +101,10 @@ def shutdown():
         _worker = None
 
 
-def ensure_backend(model, port, cancel, log):
+def ensure_backend(model, port, cancel, log, *, folder=None):
     global _worker
-    folder = installed_backend()
+    if folder is None:
+        folder = installed_backend()
     if not folder or model != DEFAULT_LOCAL_MODEL:
         return port
     with _lock:

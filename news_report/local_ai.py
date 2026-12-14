@@ -4,11 +4,11 @@ from __future__ import annotations
 from http.client import HTTPException
 import json
 import re
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from .figures import review_unmatched_figures
-from .bundled_ai import ensure_backend
+from .bundled_ai import ensure_backend, source_backend
 from .news import check_cancel, is_timeout
 
 CONTEXT_TOKENS = 8192
@@ -40,6 +40,10 @@ class LocalOutputLimitError(ValueError):
     pass
 
 
+class LocalConnectionError(RuntimeError):
+    """Ollama did not return a usable response to the model query."""
+
+
 def point_truncated_by_cap(proposed, maximum):
     # A grammar cap can close the JSON string mid-sentence.
     return len(proposed) >= maximum and not proposed.rstrip().endswith(('.', '!', '?', '。', '！', '？'))
@@ -65,19 +69,34 @@ class LocalAI:
         self.log = log
         self.ready = False
 
+    def _open_tags(self, timeout, start_backend):
+        if start_backend:
+            self.port = ensure_backend(self.model, self.port, self.cancel, self.log)
+        try:
+            return open_loopback(self.port, '/api/tags', timeout=timeout)
+        except URLError as error:
+            # A slow or incompatible service may already own the configured port.
+            # Only a refused connection permits starting the source build's server.
+            if not start_backend or not isinstance(error.reason, ConnectionRefusedError):
+                raise
+            folder = source_backend(self.model)
+            if folder is None:
+                raise
+            check_cancel(self.cancel)
+            self.port = ensure_backend(self.model, self.port, self.cancel, self.log, folder=folder)
+            return open_loopback(self.port, '/api/tags', timeout=timeout)
+
     def validate(self, *, timeout=5, start_backend=True):
         check_cancel(self.cancel)
         if self.ready:
             return
-        if start_backend:
-            self.port = ensure_backend(self.model, self.port, self.cancel, self.log)
         try:
-            with open_loopback(self.port, '/api/tags', timeout=timeout) as response:
+            with self._open_tags(timeout, start_backend) as response:
                 installed = json.load(response)
         except (OSError, HTTPException, ValueError) as error:
             if isinstance(error, HTTPError):
                 error.close()
-            raise RuntimeError(f'로컬 Ollama에 연결하지 못했습니다. Ollama 실행 상태와 포트 {self.port}을 확인하세요.') from None
+            raise LocalConnectionError(f'로컬 Ollama에 연결하지 못했습니다. Ollama 실행 상태와 포트 {self.port}을 확인하세요.') from None
         tags = (installed.get('models') or []) if isinstance(installed, dict) else []
         if not any(isinstance(entry, dict) and self.model == entry.get('name')
                    and type(entry.get('size')) is int and entry['size'] > 0
