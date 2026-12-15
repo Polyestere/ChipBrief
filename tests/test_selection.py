@@ -135,6 +135,19 @@ class CandidateTests(unittest.TestCase):
             self.assertEqual(collector._cached_fetch(result[0]).category, '장비 제조사')
             fetch.assert_called_once()
 
+    def test_rss_skips_invalid_link_and_preserves_article_order(self):
+        rss = b'''<rss><channel>
+        <item><title>First</title><link>https://example.com/a</link>
+        <pubDate>2026-12-13 11:09:41</pubDate></item>
+        <item><title>Broken</title><link>https://[broken</link>
+        <pubDate>2026-12-13 11:09:41</pubDate></item>
+        <item><title>Last</title><link>https://example.com/b</link>
+        <pubDate>2026-12-13 11:09:41</pubDate></item>
+        </channel></rss>'''
+        items = parse_feed(rss, 'HBM', DAY, DAY)
+        self.assertEqual([(item.title, item.url) for item in items],
+                         [('First', 'https://example.com/a'), ('Last', 'https://example.com/b')])
+
     def test_invalid_selection_never_summarized(self):
         for indices in (
             [], [0, 0], [0] * 8, list(range(9)), list(range(7)) + [-1],

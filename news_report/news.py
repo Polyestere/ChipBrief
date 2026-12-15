@@ -285,12 +285,16 @@ def parse_feed(data: bytes, category: str, start: date, end: date, *, snippets=F
         title, link = unescape(item.findtext('title', '')).strip(), item.findtext('link', '').strip()
         if not title or not link:
             continue
+        try:
+            url = canonical_url(link)
+        except ValueError:
+            continue
         source = next((e.text or '' for e in item if e.tag.rsplit('}', 1)[-1].lower() == 'source'), '')
         snippet = ''
         if snippets:
             description = unescape(item.findtext('description', '') or '')
             snippet = ' '.join(re.sub(r'<[^>]*>', ' ', description).split())[:400]
-        result.append(Article(title, canonical_url(link), category, day.isoformat(), source=source, body=snippet))
+        result.append(Article(title, url, category, day.isoformat(), source=source, body=snippet))
     return result
 
 
