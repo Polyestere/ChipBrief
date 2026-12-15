@@ -136,11 +136,14 @@ class CandidateTests(unittest.TestCase):
             fetch.assert_called_once()
 
     def test_invalid_selection_never_summarized(self):
-        with patch('news_report.service.Summarizer') as summary:
-            for indices in ([], [0, 0], [0]*8, list(range(9)), list(range(7))+[-1]):
+        for indices in (
+            [], [0, 0], [0] * 8, list(range(9)), list(range(7)) + [-1],
+            [True], ['0'], [len(self.batch.articles)],
+        ):
+            with self.subTest(indices=indices), patch('news_report.service.Summarizer') as summary:
                 with self.assertRaises(ValueError):
                     ReportService().generate_selected(self.settings, self.batch, indices)
-            summary.assert_not_called()
+                summary.assert_not_called()
 
     def test_partial_selection_only_queues_checked_articles(self):
         service = ReportService()
