@@ -29,7 +29,7 @@ def block(slide, x, y, w, h, color):
     rect.shadow.inherit = False
 
 
-def label(slide, name, text, box, size, color=INK, bold=False):
+def label(slide, name, text, box, size, color=INK, bold=False, *, heading=''):
     item = slide.shapes.add_textbox(*map(Inches, box))
     item.name = name
     frame = item.text_frame
@@ -39,12 +39,15 @@ def label(slide, name, text, box, size, color=INK, bold=False):
     frame.vertical_anchor = MSO_ANCHOR.MIDDLE
     p = frame.paragraphs[0]
     p.space_before = p.space_after = Pt(0)
-    run = p.add_run()
-    run.text = ' '.join(text.split())
-    run.font.name = 'Malgun Gothic'
-    run.font.size = Pt(size)
-    run.font.bold = bold
-    run.font.color.rgb = RGBColor.from_string(color)
+    body = ' '.join(text.split())
+    parts = [(heading, True), (': ' + body, bold)] if heading else [(body, bold)]
+    for content, emphasized in parts:
+        run = p.add_run()
+        run.text = content
+        run.font.name = 'Malgun Gothic'
+        run.font.size = Pt(size)
+        run.font.bold = emphasized
+        run.font.color.rgb = RGBColor.from_string(color)
     return run
 
 
@@ -72,9 +75,9 @@ def build_report(job: Job, destination: Path) -> list[str]:
     for n, (i, a) in enumerate(items):
         y = 1.28 + n * .72
         block(contents, .65, y, 12, .012, 'D5E2EF')
-        label(contents, 'index', f'{i:02}', (.65, y, .6, .66), 14, BLUE, True)
-        label(contents, 'category', a.category, (1.27, y, 1.7, .66), 13, GRAY, True)
-        label(contents, 'headline', a.title, (3, y, 9.6, .66), 14, INK, True)
+        label(contents, 'index', f'{i:02}', (.65, y, .6, .66), 14, BLUE)
+        label(contents, 'category', a.category, (1.27, y, 1.7, .66), 13, GRAY)
+        label(contents, 'headline', a.title, (3, y, 9.6, .66), 14)
 
     warnings = []
     for i, a in enumerate(job.slots, 1):
@@ -82,11 +85,11 @@ def build_report(job: Job, destination: Path) -> list[str]:
         if a is None:
             continue
         block(slide, 0, 0, W, .65, NAVY)
-        label(slide, 'section', f'{i:02}   /   {a.category}', (.6, 0, 5, .65), 14, MINT, True)
+        label(slide, 'section', f'{i:02}   /   {a.category}', (.6, 0, 5, .65), 14, MINT)
         label(slide, 'date', job.run_date, (10.9, 0, 2, .65), 13, WHITE)
         label(slide, 'headline', a.title, (.6, .82, 12.1, 1.02), 24, NAVY, True)
         block(slide, .6, 2, 12.1, .82, LIGHT)
-        label(slide, 'point', a.key_point, (.86, 2, 11.65, .82), 17, BLUE, True)
+        label(slide, 'point', a.key_point, (.86, 2, 11.65, .82), 17, BLUE, heading='핵심 포인트')
         for x, width, key, heading in ((.6, 6.9, 'summary', '요약'), (8.05, 4.65, 'implication', '시사점')):
             border = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, *map(Inches, (x-.12, 2.98, width+.24, 3.48)))
             border.name = key + '-border'
@@ -104,7 +107,7 @@ def build_report(job: Job, destination: Path) -> list[str]:
         elif urlsplit(a.url).scheme in ('https', 'http'):
             link.hyperlink.address = a.url
         if a.review_required or a.mode == 'extract':
-            label(slide, 'flag', '검토 필요', (11.35, 6.72, 1.3, .5), 12, 'A74612', True)
+            label(slide, 'flag', '검토 필요', (11.35, 6.72, 1.3, .5), 12, 'A74612')
             warnings.append(f'{i}번째 기사 검토 필요 · {a.title}')
 
     destination.parent.mkdir(parents=True, exist_ok=True)

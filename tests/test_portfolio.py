@@ -47,14 +47,22 @@ class PortfolioTests(unittest.TestCase):
             if shape.has_text_frame:
                 for paragraph in shape.text_frame.paragraphs:
                     for run in paragraph.runs:
-                        self.assertIs(run.font.bold, True, shape.name)
+                        self.assertIs(run.font.bold, shape.name == 'title', shape.name)
         self.assertTrue(all(len(ppt.slides[i].shapes) == 0 for i in range(5, 10)))
         for i, article in enumerate(job.slots[:3], 2):
             self.assertEqual([s.name for s in ppt.slides[i].shapes if s.name.endswith('-border')],
                              ['summary-border', 'implication-border'])
-            fields = {s.name: s.text for s in ppt.slides[i].shapes if s.has_text_frame}
-            self.assertEqual(fields['headline'], article.title)
-            self.assertEqual(fields['link'], '시연용 가상 기사')
+            fields = {s.name: s for s in ppt.slides[i].shapes if s.has_text_frame and s.text}
+            self.assertEqual(fields['headline'].text, article.title)
+            self.assertEqual(fields['link'].text, '시연용 가상 기사')
+            for name, shape in fields.items():
+                runs = shape.text_frame.paragraphs[0].runs
+                if name == 'point':
+                    self.assertEqual([(run.text, run.font.bold) for run in runs],
+                                     [('핵심 포인트', True), (': ' + ' '.join(article.key_point.split()), False)])
+                else:
+                    self.assertEqual([run.font.bold for run in runs],
+                                     [name in ('headline', 'summary-label', 'implication-label')], name)
 
     def test_manual_short_approval_survives_reopen_and_removes_slide_warning(self):
         batch = self.request('demo')
