@@ -30,6 +30,15 @@ class DuplicateTests(unittest.TestCase):
         self.assertEqual(article_url_key('https://example.com/news?id=42&amp;section=chip'), article_url_key(second.url))
         self.assertNotEqual(article_url_key(first.url), article_url_key('https://example.com/news?id=43&section=chip'))
 
+    def test_microsoft_click_id_is_ignored_for_duplicate_urls(self):
+        original = article('', 'https://example.com/news?id=42')
+        for parameter in ('msclkid', 'MSCLKID', 'MsClKiD'):
+            with self.subTest(parameter=parameter):
+                tracked = article('', f'https://example.com/news?id=42&{parameter}=tracking')
+                different = article('', f'https://example.com/news?id=43&{parameter}=tracking')
+                self.assertTrue(similar(original, tracked))
+                self.assertFalse(similar(original, different))
+
     def test_headline_html_quotes_whitespace_and_width_are_normalized(self):
         first = article('삼성전자 “HBM 신규 투자 확대”', 'https://example.com/one')
         second = article('삼성전자 &quot;ＨＢＭ 신규투자 확대&quot;', 'https://another.example/two')

@@ -175,7 +175,7 @@ def article_url_key(url: str) -> str:
             hostname = hostname[len(prefix):]
             break
     query = [(k, v) for k, v in parse_qsl(parsed.query)
-             if k.lower() not in ('nclick', 'nclicks', 'cmpid', 'referrer')]
+             if k.lower() not in ('nclick', 'nclicks', 'cmpid', 'referrer', 'msclkid')]
     host = hostname if port in (None, 80, 443) else f'{hostname}:{port}'
     return urlunsplit(('', host, parsed.path.rstrip('/'), urlencode(sorted(query)), ''))
 
