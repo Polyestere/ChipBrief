@@ -73,7 +73,7 @@ def build_report(job: Job, destination: Path) -> list[str]:
         y = 1.28 + n * .72
         block(contents, .65, y, 12, .012, 'D5E2EF')
         label(contents, 'index', f'{i:02}', (.65, y, .6, .66), 14, BLUE, True)
-        label(contents, 'category', a.category, (1.27, y, 1.7, .66), 13, GRAY)
+        label(contents, 'category', a.category, (1.27, y, 1.7, .66), 13, GRAY, True)
         label(contents, 'headline', a.title, (3, y, 9.6, .66), 14, INK, True)
 
     warnings = []

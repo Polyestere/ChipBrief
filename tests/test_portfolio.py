@@ -43,6 +43,11 @@ class PortfolioTests(unittest.TestCase):
         self.assertEqual(len(ppt.slides), 10)
         self.assertEqual([s.text for s in ppt.slides[1].shapes if s.name == 'index'], ['01', '02', '03'])
         self.assertFalse(ppt.slides[1]._element.xpath('.//a:buAutoNum'))
+        for shape in ppt.slides[1].shapes:
+            if shape.has_text_frame:
+                for paragraph in shape.text_frame.paragraphs:
+                    for run in paragraph.runs:
+                        self.assertIs(run.font.bold, True, shape.name)
         self.assertTrue(all(len(ppt.slides[i].shapes) == 0 for i in range(5, 10)))
         for i, article in enumerate(job.slots[:3], 2):
             self.assertEqual([s.name for s in ppt.slides[i].shapes if s.name.endswith('-border')],
